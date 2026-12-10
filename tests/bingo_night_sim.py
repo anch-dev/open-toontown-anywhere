@@ -174,6 +174,27 @@ for night in range(3):
     SCENE[0] = 'night %d: first toon sits' % night
     a = join(1)
     fire()                                   # countdown over: a card
+    if night == 0:
+        # Regression: a failed server-side win check must not pay out.
+        SCENE[0] = 'regression: bingo validation exception fails closed'
+        original_check = ai.game.checkForBingo
+        before_money = air.doId2do[1].money
+        ai.game.checkForBingo = lambda: (_ for _ in ()).throw(RuntimeError('simulated validation failure'))
+        ai._sender = 1
+        ai.handleBingoCall(ai.cardId)
+        assert ai.phase == 'Playing', 'failed bingo validation incorrectly ended the round'
+        assert air.doId2do[1].money == before_money, 'failed bingo validation awarded currency'
+        ai.game.checkForBingo = original_check
+
+        # Regression: an empty/incomplete card must not accept arbitrary marks.
+        SCENE[0] = 'regression: malformed card rejects catch updates'
+        original_cells = ai.game.cellList
+        before_state = ai.gameState
+        ai.game.cellList = []
+        ai.cardUpdate(ai.cardId, 0, 0, 0)
+        assert ai.gameState == before_state, 'malformed card accepted a catch update'
+        ai.game.cellList = original_cells
+
     SCENE[0] = 'night %d: playing, catches and boots' % night
     for i in range(6): catch(a, hit=(i % 3 != 2))
     SCENE[0] = 'night %d: second toon joins mid-game' % night
