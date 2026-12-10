@@ -49,13 +49,17 @@ class DistributedPondBingoManager(DistributedObject.DistributedObject, FSM.FSM):
         self.notify.debug('generate: DistributedPondBingoManager')
 
     def delete(self):
-        del self.pond.pondBingoMgr
-        self.pond.pondBingoMgr = None
-        del self.pond
+        # The pond may already be gone (leaving the zone) or not yet available.
+        if self.pond is not None and getattr(self.pond, 'pondBingoMgr', None) is self:
+            self.pond.pondBingoMgr = None
         self.pond = None
-        FSM.FSM.cleanup(self)
-        self.card.destroy()
-        del self.card
+        try:
+            FSM.FSM.cleanup(self)
+        except Exception:
+            self.notify.warning('delete: could not switch the bingo card off cleanly')
+        if self.card is not None:
+            self.card.destroy()
+            self.card = None
         self.notify.debug('delete: Deleting Local PondManager %s' % self.doId)
         DistributedObject.DistributedObject.delete(self)
         return
@@ -149,7 +153,10 @@ class DistributedPondBingoManager(DistributedObject.DistributedObject, FSM.FSM):
         self.card.setBingo(DGG.NORMAL, self.checkForBingo)
 
     def setPondDoId(self, pondId):
-        self.pond = base.cr.doId2do[pondId]
+        self.pond = base.cr.doId2do.get(pondId)
+        if self.pond is None:
+            self.notify.warning('setPondDoId: pond %s is not here' % pondId)
+            return
         self.pond.setPondBingoManager(self)
 
     def setState(self, state, timeStamp):
@@ -170,11 +177,11 @@ class DistributedPondBingoManager(DistributedObject.DistributedObject, FSM.FSM):
     def setJackpot(self, jackpot):
         self.jackpot = jackpot
 
-    def enterOff(self):
+    def enterOff(self, *args):
         self.notify.debug('enterOff: Enter Off State')
         del self.spot
         self.spot = None
-        if self.card.getGame:
+        if self.card.getGame():
             self.card.removeGame()
         self.card.hide()
         self.card.stopNextGameTimer()
@@ -205,7 +212,8 @@ class DistributedPondBingoManager(DistributedObject.DistributedObject, FSM.FSM):
 
     def enterIntro(self, args = None):
         self.notify.debug('enterIntro: Enter Intro State')
-        self.pond.setSpotGui()
+        if self.pond:
+            self.pond.setSpotGui()
         self.hasEntered = 1
 
     def filterIntro(self, request, args):

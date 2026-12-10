@@ -8,7 +8,8 @@ class FishBingoScheduleAI:
     PERIOD = 60 * 60            # seconds from one start to the next
     DURATION = 20 * 60          # seconds it runs for
     CHECK = 10.0
-    ENABLED = False             # fish bingo is switched off for now: set True to bring the hourly Bingo Night back
+    # gameconfig.json fish_bingo: hourly (default), always, or off.
+    SETTING = 'fish_bingo'
 
     def __init__(self, air):
         self.air = air
@@ -28,8 +29,12 @@ class FishBingoScheduleAI:
     def shouldRun(self):
         if getattr(self, 'holidayOn', False):
             return True           # the Bingo Night holiday (HolidayManagerAI: "fish_bingo") runs it all night
-        if not self.ENABLED:
+        from toontown.toonbase import GameConfig
+        mode = str(GameConfig.get(self.SETTING, 'hourly')).lower()
+        if mode == 'off':
             return False
+        if mode == 'always':
+            return True
         return (time.time() % self.PERIOD) < self.DURATION
 
     def __tick(self, task):

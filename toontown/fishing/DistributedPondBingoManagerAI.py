@@ -4,6 +4,7 @@ from direct.directnotify import DirectNotifyGlobal
 from direct.distributed.ClockDelta import globalClockDelta
 from direct.distributed.DistributedObjectAI import DistributedObjectAI
 from toontown.fishing import BingoGlobals
+from toontown.fishing import FishGlobals
 from toontown.fishing import NormalBingo, FourCornerBingo, DiagonalBingo, ThreewayBingo, BlockoutBingo
 
 CARD_CLASSES = {BingoGlobals.NORMAL_CARD: NormalBingo.NormalBingo,
@@ -35,6 +36,7 @@ class DistributedPondBingoManagerAI(DistributedObjectAI):
         self.game = None
         self.gameState = 0
         self.phaseStamp = 0
+        self.superJackpot = BingoGlobals.MIN_SUPER_JACKPOT
 
     def __taskName(self):
         return 'bingoPhase-%d' % self.doId
@@ -42,12 +44,18 @@ class DistributedPondBingoManagerAI(DistributedObjectAI):
     def getPondDoId(self):
         return self.pond.doId
 
+    SUPER_JACKPOT_STEP = 100
+
+    def __jackpot(self):
+        return self.superJackpot if self.typeId == BingoGlobals.BLOCKOUT_CARD else BingoGlobals.getJackpot(self.typeId)
+
     def closeForTheNight(self):
-        """Bingo night is over: take everyone's game down gently, then go away."""
+        """Bingo night is over: take everyone's game down gently, then go away. CloseEvent
+        restores the fishing controls before the manager shuts down."""
         taskMgr.remove(self.__taskName())
         self.phase = 'Closed'
         for avId in list(self.members):
-            self.avatarExit(avId)
+            self.avatarExit(avId, closing=True)
         taskMgr.doMethodLater(8.0, lambda task: (self.requestDelete() if not self.isDeleted() else None, task.done)[1], self.__taskName() + '-close')
 
     def delete(self):
@@ -63,16 +71,20 @@ class DistributedPondBingoManagerAI(DistributedObjectAI):
         if self.phase == 'Playing':
             self.__walk(avId, 'WaitCountdown')
             self.sendUpdateToAvatarId(avId, 'setCardState', [self.cardId, self.typeId, self.tileSeed, self.gameState])
+            if self.typeId == BingoGlobals.BLOCKOUT_CARD:
+                self.sendUpdateToAvatarId(avId, 'setJackpot', [self.superJackpot])
             self.__walk(avId, 'Playing', self.phaseStamp)
         else:
             self.__walk(avId, 'WaitCountdown')
             if self.phase == 'Idle':
                 self.__startWaiting()
 
-    def avatarExit(self, avId):
+    def avatarExit(self, avId, closing=False):
         if avId not in self.members:
             return
         route = self.__routeToOff(self.members[avId])
+        if closing and route:
+            route = route[:-1] + ['CloseEvent', 'Off']
         if 'Playing' in route:        # the client builds its card when it enters Playing, so it must have been sent one
             self.sendUpdateToAvatarId(avId, 'setCardState', [self.cardId, self.typeId, self.tileSeed or 1, self.gameState or 1 << 12])
         for step in route:
@@ -132,10 +144,13 @@ class DistributedPondBingoManagerAI(DistributedObjectAI):
         self.phaseStamp = globalClockDelta.getRealNetworkTime(bits=16)
         for avId in list(self.members):
             self.sendUpdateToAvatarId(avId, 'setCardState', [self.cardId, self.typeId, self.tileSeed, self.gameState])
+            if self.typeId == BingoGlobals.BLOCKOUT_CARD:
+                self.sendUpdateToAvatarId(avId, 'setJackpot', [self.superJackpot])
         self.__everyone('Playing', self.phaseStamp)
         self.__later(BingoGlobals.getGameTime(self.typeId), self.__timeUp)
 
     def __timeUp(self, task=None):
+        self.superJackpot = min(BingoGlobals.MAX_SUPER_JACKPOT, self.superJackpot + self.SUPER_JACKPOT_STEP)
         self.phase = 'Over'
         self.__everyone('GameOver')
         self.__later(BingoGlobals.REWARD_TIMEOUT, self.__nextRound)
@@ -151,8 +166,9 @@ class DistributedPondBingoManagerAI(DistributedObjectAI):
         avId = self.air.getAvatarIdFromSender()
         if avId not in self.members or cardId != self.cardId or self.phase != 'Playing' or not 0 <= cellId < BingoGlobals.CARD_SIZE:
             return
+        # A fish of the cell's genus matches; the boot is a wildcard.
         cells = self.game.cellList
-        if cells and tuple(cells[cellId]) != (genus, species):
+        if cells and cells[cellId][0] != genus and (genus, species) != FishGlobals.BingoBoot:
             self.notify.warning('%s sent a catch that does not fit cell %s' % (avId, cellId))
             return
         self.gameState |= 1 << cellId
@@ -171,7 +187,11 @@ class DistributedPondBingoManagerAI(DistributedObjectAI):
             won = True
         if not won:
             return
-        jackpot = BingoGlobals.getJackpot(self.typeId)
+        jackpot = self.__jackpot()
+        if self.typeId == BingoGlobals.BLOCKOUT_CARD:
+            self.superJackpot = BingoGlobals.MIN_SUPER_JACKPOT
+        else:
+            self.superJackpot = min(BingoGlobals.MAX_SUPER_JACKPOT, self.superJackpot + self.SUPER_JACKPOT_STEP)
         for member in list(self.members):
             av = self.air.doId2do.get(member)
             if av is not None:
