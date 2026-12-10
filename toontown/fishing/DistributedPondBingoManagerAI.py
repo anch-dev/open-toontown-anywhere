@@ -166,9 +166,21 @@ class DistributedPondBingoManagerAI(DistributedObjectAI):
         avId = self.air.getAvatarIdFromSender()
         if avId not in self.members or cardId != self.cardId or self.phase != 'Playing' or not 0 <= cellId < BingoGlobals.CARD_SIZE:
             return
+        # Reject updates unless a complete, valid card exists. In particular, an
+        # empty cellList must not turn every submitted catch into a valid mark.
+        if self.game is None:
+            self.notify.warning('%s sent a catch while no bingo card was active' % avId)
+            return
+        cells = getattr(self.game, 'cellList', None)
+        if not isinstance(cells, (list, tuple)) or len(cells) != BingoGlobals.CARD_SIZE:
+            self.notify.warning('%s sent a catch for an invalid bingo card' % avId)
+            return
+        cell = cells[cellId]
+        if not isinstance(cell, (list, tuple)) or not cell:
+            self.notify.warning('%s sent a catch for malformed cell %s' % (avId, cellId))
+            return
         # A fish of the cell's genus matches; the boot is a wildcard.
-        cells = self.game.cellList
-        if cells and cells[cellId][0] != genus and (genus, species) != FishGlobals.BingoBoot:
+        if cell[0] != genus and (genus, species) != FishGlobals.BingoBoot:
             self.notify.warning('%s sent a catch that does not fit cell %s' % (avId, cellId))
             return
         self.gameState |= 1 << cellId
@@ -179,12 +191,17 @@ class DistributedPondBingoManagerAI(DistributedObjectAI):
         avId = self.air.getAvatarIdFromSender()
         if avId not in self.members or cardId != self.cardId or self.phase != 'Playing':
             return
+        if self.game is None:
+            self.notify.warning('%s called bingo without an active card' % avId)
+            return
         self.game.gameState = self.gameState
         try:
             won = bool(self.game.checkForBingo())
         except Exception:
-            self.notify.warning('bingo check failed, trusting the call: %s' % traceback.format_exc())
-            won = True
+            # A failed validation must never award currency. Fail closed and
+            # leave the round running so a later legitimate call can be checked.
+            self.notify.warning('bingo check failed; rejecting the call: %s' % traceback.format_exc())
+            return
         if not won:
             return
         jackpot = self.__jackpot()
