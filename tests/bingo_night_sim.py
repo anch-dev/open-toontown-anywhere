@@ -195,6 +195,25 @@ for night in range(3):
         assert ai.gameState == before_state, 'malformed card accepted a catch update'
         ai.game.cellList = original_cells
 
+        # Regression: failed card generation must not publish a broken round.
+        SCENE[0] = 'regression: card generation failure retries safely'
+        ai._DistributedPondBingoManagerAI__startWaiting()
+        original_generators = {}
+        for card_class in set(M.CARD_CLASSES.values()) if 'M' in globals() else set(ai.__class__.__module__ and []):
+            pass
+        import toontown.fishing.DistributedPondBingoManagerAI as BingoAI
+        for card_class in set(BingoAI.CARD_CLASSES.values()):
+            original_generators[card_class] = card_class.generateCard
+            card_class.generateCard = lambda self, seed, area: (_ for _ in ()).throw(RuntimeError('simulated card generation failure'))
+        ai._DistributedPondBingoManagerAI__startGame()
+        assert ai.phase == 'WaitCountdown', 'failed card generation incorrectly started a round'
+        assert ai.game is None, 'failed card generation left an invalid game active'
+        assert PENDING, 'failed card generation did not schedule a retry'
+        for card_class, generator in original_generators.items():
+            card_class.generateCard = generator
+        fire()
+        assert ai.phase == 'Playing', 'valid retry did not start the next round'
+
     SCENE[0] = 'night %d: playing, catches and boots' % night
     for i in range(6): catch(a, hit=(i % 3 != 2))
     SCENE[0] = 'night %d: second toon joins mid-game' % night
@@ -219,6 +238,8 @@ for night in range(3):
     try: ai.closeForTheNight()
     except Exception: err('closeForTheNight')
     step()
+    ai.avatarEnter(99)
+    assert 99 not in ai.members, 'closed Bingo manager accepted a new player'
     ai.requestDelete()
     step()
     print('night', night, 'closed:', state(a), state(b))
