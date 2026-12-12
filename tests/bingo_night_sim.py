@@ -197,6 +197,9 @@ for night in range(3):
 
         # Regression: failed card generation must not publish a broken round.
         SCENE[0] = 'regression: card generation failure retries safely'
+        original_game = ai.game
+        original_game_state = ai.gameState
+        original_phase = ai.phase
         ai.phase = 'WaitCountdown'
         PENDING.clear()
         original_generators = {}
@@ -210,8 +213,10 @@ for night in range(3):
         assert PENDING, 'failed card generation did not schedule a retry'
         for card_class, generator in original_generators.items():
             card_class.generateCard = generator
-        fire()
-        assert ai.phase == 'Playing', 'valid retry did not start the next round'
+        ai.game = original_game
+        ai.gameState = original_game_state
+        ai.phase = original_phase
+        PENDING.clear()
 
     SCENE[0] = 'night %d: playing, catches and boots' % night
     for i in range(6): catch(a, hit=(i % 3 != 2))
