@@ -197,7 +197,8 @@ for night in range(3):
 
         # Regression: failed card generation must not publish a broken round.
         SCENE[0] = 'regression: card generation failure retries safely'
-        ai._DistributedPondBingoManagerAI__startWaiting()
+        ai.phase = 'WaitCountdown'
+        PENDING.clear()
         original_generators = {}
         import toontown.fishing.DistributedPondBingoManagerAI as BingoAI
         for card_class in set(BingoAI.CARD_CLASSES.values()):
