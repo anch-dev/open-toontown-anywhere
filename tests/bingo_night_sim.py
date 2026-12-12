@@ -199,8 +199,6 @@ for night in range(3):
         SCENE[0] = 'regression: card generation failure retries safely'
         ai._DistributedPondBingoManagerAI__startWaiting()
         original_generators = {}
-        for card_class in set(M.CARD_CLASSES.values()) if 'M' in globals() else set(ai.__class__.__module__ and []):
-            pass
         import toontown.fishing.DistributedPondBingoManagerAI as BingoAI
         for card_class in set(BingoAI.CARD_CLASSES.values()):
             original_generators[card_class] = card_class.generateCard
