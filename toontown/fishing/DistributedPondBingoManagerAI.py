@@ -64,7 +64,9 @@ class DistributedPondBingoManagerAI(DistributedObjectAI):
 
     # ---- who is playing ------------------------------------------------------------------------------------------------
     def avatarEnter(self, avId):
-        if avId in self.members:
+        # The pond may still have a reference to this manager during shutdown.
+        # Do not admit new players after the night has closed.
+        if self.phase == 'Closed' or avId in self.members:
             return
         self.members[avId] = 'Off'
         self.__walk(avId, 'Intro')
@@ -137,9 +139,23 @@ class DistributedPondBingoManagerAI(DistributedObjectAI):
         self.gameState = self.game.getGameState()
         try:
             self.game.generateCard(self.tileSeed, self.pond.getArea())
+            cells = getattr(self.game, 'cellList', None)
+            if not isinstance(cells, (list, tuple)) or len(cells) != BingoGlobals.CARD_SIZE:
+                raise ValueError('generated card has an invalid number of cells')
+            for index, cell in enumerate(cells):
+                if index == BingoGlobals.CARD_SIZE // 2:
+                    if not isinstance(cell, (list, tuple)) or len(cell) != 2 or cell != (None, None):
+                        raise ValueError('generated card has an invalid free center cell')
+                elif not isinstance(cell, (list, tuple)) or len(cell) != 2 or cell[0] is None:
+                    raise ValueError('generated card has an invalid fish cell at %s' % index)
         except Exception:
-            self.notify.warning('could not build the bingo card for pond %s: %s' % (self.pond.doId, traceback.format_exc()))
-            self.game.cellList = []
+            self.notify.warning('could not build a valid bingo card for pond %s; retrying: %s' % (self.pond.doId, traceback.format_exc()))
+            self.game = None
+            self.gameState = 0
+            # Stay in WaitCountdown. No client is told to enter Playing with
+            # an unusable card; try again after a short delay.
+            self.__later(BingoGlobals.REWARD_TIMEOUT, self.__startGame)
+            return
         self.phase = 'Playing'
         self.phaseStamp = globalClockDelta.getRealNetworkTime(bits=16)
         for avId in list(self.members):
